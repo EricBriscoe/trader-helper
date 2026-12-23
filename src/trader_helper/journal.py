@@ -32,7 +32,7 @@ def record(path: str | Path, action: str, *, amount: float = 0, symbol: str = ""
     path = Path(path)
     events = _read(path)
     cash = state(events + [event])["cash"]  # raises if the sale exceeds the holding
-    if cash < 0:
+    if cash < 0 and action != "sell":
         raise ValueError(f"this would leave cash at {cash:.2f}; record a deposit first or check the numbers")
     with path.open("a") as file:
         file.write(json.dumps(event) + "\n")
@@ -51,6 +51,7 @@ def state(events: list[dict], max_drawdown: float = 0.9) -> dict:
     for event in events:
         if event["action"] == "deposit":
             cash += event["amount"]
+            high_water += min(0.0, event["amount"])  # a withdrawal is not a loss
         else:
             symbol, quantity = event["symbol"], event["quantity"]
             gross = quantity * event["price"] * event["multiplier"]
@@ -93,7 +94,7 @@ def state(events: list[dict], max_drawdown: float = 0.9) -> dict:
             "win_rate": round(len(wins) / len(closed), 3) if closed else None,
             "average_win": round(sum(wins) / len(wins), 2) if wins else None,
             "average_loss": round(sum(losses) / len(losses), 2) if losses else None,
-            "profit_factor": round(sum(wins) / -sum(losses), 2) if wins and sum(losses) else None,
+            "profit_factor": round(sum(wins) / -sum(losses), 2) if sum(losses) else None,
             "worst_drawdown": round(worst_drawdown, 3),
         },
         "positions": {symbol: {"quantity": q, "cost": round(cost, 2)} for symbol, (q, cost) in positions.items()},

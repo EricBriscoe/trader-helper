@@ -49,7 +49,7 @@ def _pick(row: dict, field: str):
 
 def _find_rows(node):
     """The first list of bar-like objects anywhere inside a JSON document."""
-    is_bar = lambda item: isinstance(item, dict) and _pick(_normalise(item), "close") is not None
+    is_bar = lambda item: isinstance(item, dict) and isinstance(_pick(_normalise(item), "close"), (str, int, float))
     if isinstance(node, list):
         if node and is_bar(node[0]):
             return node

@@ -68,7 +68,11 @@ def _intraday(args):
 
 
 def _size(args):
-    multiples = json.loads(Path(args.replay).read_text())["episode_multiples"] if args.replay else args.multiples
+    multiples = args.multiples
+    if args.replay:
+        multiples = json.loads(Path(args.replay).read_text()).get("episode_multiples")
+        if multiples is None:
+            raise ValueError(f"{args.replay} was not written by `replay --save`")
     return sizing.size(args.wealth, args.floor, args.cost, multiples)
 
 

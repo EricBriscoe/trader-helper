@@ -72,6 +72,13 @@ def test_load_reads_bars_keyed_by_timestamp(tmp_path):
         bars.IntradayBar(time(9, 30), 1, 2, 1, 2), bars.IntradayBar(time(9, 35), 2, 4, 1, 3)]
 
 
+def test_load_rejects_columnar_json_cleanly(tmp_path):
+    file = tmp_path / "chart.json"
+    file.write_text(json.dumps({"chart": {"result": [{"timestamp": [1, 2], "indicators": {"quote": [{"close": [1, 2]}]}}]}}))
+    with pytest.raises(ValueError, match="no list of bars"):
+        bars.load(file)
+
+
 def test_load_reads_compact_dates(tmp_path):
     file = tmp_path / "a.csv"
     file.write_text("date,close\n20261221,1\n20261222,2\n")
@@ -94,6 +101,12 @@ def test_2026_holidays_and_early_closes():
     assert sessions.session(date(2026, 12, 24))[1].hour == 13
     assert sessions.session(date(2026, 11, 27))[1].hour == 13
     assert sessions.session(date(2026, 12, 23))[1].hour == 16
+
+
+def test_past_unscheduled_closures_are_known():
+    assert sessions.session(date(2012, 10, 29)) is None
+    assert sessions.session(date(2025, 1, 9)) is None
+    assert sessions.session(date(2025, 1, 10)) is not None
 
 
 def test_new_years_day_on_saturday_is_not_observed():
@@ -219,6 +232,19 @@ def test_market_state_omits_what_it_cannot_know():
     assert set(replay.market_state(_bars([100, 101]))) == {"asof", "close", "ret1", "gap"}
 
 
+def test_asof_before_the_first_bar_is_an_error():
+    for call in (lambda: replay.market_state(_bars([1, 2]), asof=date(2019, 1, 1)),
+                 lambda: replay.replay(_bars([1, 2, 3]), [replay.Leg("call", 1.0, 0.01)], 1, asof=date(2019, 1, 1))):
+        with pytest.raises(ValueError, match="no bars on or before"):
+            call()
+
+
+@pytest.mark.parametrize("leg", ["put:95:0", "put:0:1", "swap:95:1"])
+def test_leg_rejects_nonsense(leg):
+    with pytest.raises(ValueError):
+        replay.Leg.parse(leg, spot=100)
+
+
 def test_unknown_feature_is_an_error():
     with pytest.raises(ValueError, match="unknown feature"):
         replay.replay(_bars([1, 2, 3]), [replay.Leg("call", 1.0, 0.01)], days=1, when=["rsi14<=30"])
@@ -283,6 +309,13 @@ def test_rest_of_session_ignores_a_day_still_in_progress():
     result = intraday.rest_of_session(sessions_, time(11, 0))
     assert result["history"] == "2026-01-05 to 2026-01-05"
     assert result["move_to_close_pct"]["all_sessions"]["n"] == 1
+
+
+def test_a_missing_bar_does_not_make_a_short_session_look_complete():
+    t = lambda h, m: bars.IntradayBar(time(h, m), 1, 1, 1, 1)
+    short = {date(2026, 1, 5): [t(9, 30), t(9, 40), t(9, 45), t(15, 50)]}
+    with pytest.raises(ValueError, match="no complete session"):
+        intraday.rest_of_session(short, time(9, 30))
 
 
 def test_half_day_counts_as_complete_at_one_pm():
@@ -403,6 +436,24 @@ def test_journal_closes_fractional_positions_cleanly(tmp_path):
     assert journal.load(file)["positions"] == {}
 
 
+def test_journal_withdrawal_is_not_a_drawdown(tmp_path):
+    file = tmp_path / "journal.jsonl"
+    journal.record(file, "deposit", amount=5000)
+    journal.record(file, "deposit", amount=-4000)
+    state = journal.load(file)
+    assert state["performance"]["worst_drawdown"] == 0 and state["high_water_mark"] == 1000
+    assert state["performance"]["profit_factor"] is None
+
+
+def test_journal_records_an_expiry_even_when_fees_exceed_cash(tmp_path):
+    file = tmp_path / "journal.jsonl"
+    journal.record(file, "deposit", amount=120)
+    journal.record(file, "buy", symbol="X", quantity=1, price=1.20)
+    journal.record(file, "sell", symbol="X", quantity=1, price=0, fees=0.05)
+    state = journal.load(file)
+    assert state["cash"] == -0.05 and state["performance"]["profit_factor"] == 0
+
+
 def test_journal_refuses_to_sell_more_than_held(tmp_path):
     file = tmp_path / "journal.jsonl"
     journal.record(file, "deposit", amount=1000)
@@ -470,6 +521,23 @@ def test_cli_replay_then_size(tmp_path, capsys):
     assert "episode_multiples" not in json.loads(capsys.readouterr().out)
     assert cli.main(["size", "--wealth", "1300", "--floor", "130", "--cost", "50", "--replay", str(saved)]) == 0
     assert json.loads(capsys.readouterr().out)["contracts"] >= 0
+
+
+def test_cli_size_rejects_a_file_that_is_not_a_saved_replay(tmp_path, capsys):
+    file = tmp_path / "other.json"
+    file.write_text("{}")
+    assert cli.main(["size", "--wealth", "1000", "--floor", "100", "--cost", "50", "--replay", str(file)]) == 1
+    assert "replay --save" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_mcp_tools_report_the_reason_for_an_error():
+    import asyncio
+    from trader_helper.mcp_server import server
+    from mcp.server.mcpserver.exceptions import ToolError
+    with pytest.raises(ToolError, match="later than expiry"):
+        asyncio.run(server.call_tool("position_scenario", {"spot": 100, "legs": ["put:95:1.2"], "days": 10,
+                                                           "after": [20]}))
+    assert len(asyncio.run(server.list_tools())) == 11
 
 
 def test_cli_reports_errors_as_json(capsys):

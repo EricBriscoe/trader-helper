@@ -32,11 +32,13 @@ class Leg:
     @classmethod
     def parse(cls, text: str, spot: float | None) -> "Leg":
         """'put:95:1.20' is a 95 put quoted at 1.20."""
-        if not spot:
+        if not spot or spot <= 0:
             raise ValueError("a leg needs the current price of the underlying (spot)")
         kind, strike, price = text.split(":")
         if kind not in ("call", "put"):
             raise ValueError(f"leg kind must be 'call' or 'put', not {kind!r}")
+        if float(strike) <= 0 or float(price) <= 0:
+            raise ValueError(f"leg {text!r} needs a strike and a price above zero")
         return cls(kind, float(strike) / spot, float(price) / spot)
 
 
@@ -70,10 +72,18 @@ def _parse_conditions(when: list[str], defaults: dict[str, int] = {"ret": 1, "rv
     return parsed
 
 
+def _through(bars: list[Bar], asof: date | None) -> list[Bar]:
+    """The bars up to the as-of date: nothing after it may be used."""
+    kept = [bar for bar in bars if not asof or bar.date <= asof]
+    if not kept:
+        raise ValueError(f"no bars on or before {asof}")
+    return kept
+
+
 def market_state(bars: list[Bar], vol_bars: list[Bar] = (), asof: date | None = None) -> dict:
     """Today's value of every feature `replay` can filter on, so filters describe the real present."""
-    asof = asof or bars[-1].date
-    bars = [bar for bar in bars if bar.date <= asof]
+    bars = _through(bars, asof)
+    asof = bars[-1].date
     closes = [bar.close for bar in bars]
     vol = {bar.date: bar.close for bar in vol_bars}
     i = len(bars) - 1
@@ -134,8 +144,8 @@ def replay(bars: list[Bar], legs: list[Leg], days: int, when: list[str] = (), vo
     """
     if days < 1:
         raise ValueError("days must be at least 1")
+    bars = _through(bars, asof)
     asof = asof or bars[-1].date
-    bars = [bar for bar in bars if bar.date <= asof]  # nothing after the as-of date may be used
     closes = [bar.close for bar in bars]
     vol = {bar.date: bar.close for bar in vol_bars}
     conditions = _parse_conditions(list(when))

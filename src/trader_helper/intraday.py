@@ -57,7 +57,8 @@ def _complete(day: date, bars: list[IntradayBar]) -> bool:
     hours = market.session(day)
     if not hours or len(bars) < 2:
         return False
-    width = datetime.combine(day, bars[1].start) - datetime.combine(day, bars[0].start)
+    starts = [datetime.combine(day, bar.start) for bar in bars]
+    width = min(later - earlier for earlier, later in zip(starts, starts[1:]))  # survives a missing bar
     return (datetime.combine(day, bars[-1].start) + width).time() >= hours[1].time()
 
 

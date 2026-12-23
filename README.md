@@ -148,7 +148,7 @@ claude mcp add trader-helper -- uvx --from 'git+https://github.com/EricBriscoe/t
 
 - `replay` holds to expiry on daily closes and `intraday` holds to the close. Neither models a take-profit or a stop.
 - `--pricing vol` is a model, and `intraday` always charges the quoted premium on past sessions.
-- The holiday calendar follows the exchange's rules and does not know about unscheduled closures.
+- The holiday calendar follows the exchange's rules, plus past unscheduled closures. It cannot know future ones.
 
 This is not financial advice.
 

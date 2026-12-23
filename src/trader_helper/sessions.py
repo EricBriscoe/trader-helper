@@ -1,6 +1,7 @@
 """US equity and option market sessions: holidays, early closes, next open.
 
-Holidays follow the NYSE's published rules. Unscheduled closures are not known here.
+Holidays follow the NYSE's published rules. Past unscheduled closures are listed
+below; future ones cannot be known.
 """
 
 from datetime import date, datetime, time, timedelta
@@ -9,6 +10,11 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
 OPEN, CLOSE, EARLY_CLOSE = time(9, 30), time(16, 0), time(13, 0)
+UNSCHEDULED_CLOSURES = frozenset({
+    date(2001, 9, 11), date(2001, 9, 12), date(2001, 9, 13), date(2001, 9, 14),
+    date(2004, 6, 11), date(2007, 1, 2), date(2012, 10, 29), date(2012, 10, 30),
+    date(2018, 12, 5), date(2025, 1, 9),
+})
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
@@ -56,7 +62,7 @@ def _closes_early(day: date) -> bool:
 
 def session(day: date) -> tuple[datetime, datetime] | None:
     """Regular-hours open and close for a date, or None when the market is shut."""
-    if day.weekday() >= 5 or day in holidays(day.year):
+    if day.weekday() >= 5 or day in holidays(day.year) or day in UNSCHEDULED_CLOSURES:
         return None
     close = EARLY_CLOSE if _closes_early(day) else CLOSE
     return datetime.combine(day, OPEN, ET), datetime.combine(day, close, ET)

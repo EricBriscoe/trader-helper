@@ -4,9 +4,11 @@
 """
 
 from datetime import date, datetime, time
+from functools import wraps
 from typing import Literal
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from . import bars, blackscholes, intraday, journal, replay, scenario, sessions, sizing
 
@@ -18,7 +20,18 @@ server = MCPServer(
 )
 
 
-@server.tool()
+def tool(function):
+    """Register a tool whose input errors reach the client with their reason."""
+    @wraps(function)
+    def run(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except (ValueError, RuntimeError, OSError) as error:
+            raise ToolError(str(error)) from error
+    return server.tool()(run)
+
+
+@tool
 def option_price(kind: Literal["call", "put"], spot: float, strike: float, days: float, vol_pct: float,
                  rate: float = 0.0, div: float = 0.0) -> dict:
     """Black-Scholes value and greeks. `days` are calendar days to expiry; `vol_pct` is annual, in percent."""
@@ -26,7 +39,7 @@ def option_price(kind: Literal["call", "put"], spot: float, strike: float, days:
     return {"price": blackscholes.price(**args)} | blackscholes.greeks(**args)
 
 
-@server.tool()
+@tool
 def implied_vol(kind: Literal["call", "put"], spot: float, strike: float, days: float, price: float,
                 rate: float = 0.0, div: float = 0.0) -> dict:
     """Annual implied volatility, in percent, from an option's price."""
@@ -34,7 +47,7 @@ def implied_vol(kind: Literal["call", "put"], spot: float, strike: float, days: 
     return {"implied_vol_pct": vol * 100}
 
 
-@server.tool()
+@tool
 def market_status(at: str | None = None, through: str | None = None) -> dict:
     """Whether the US regular session is open and when that changes, with holidays and early closes.
 
@@ -47,7 +60,7 @@ def market_status(at: str | None = None, through: str | None = None) -> dict:
     return result
 
 
-@server.tool()
+@tool
 def market_state(bars_file: str, vol_bars_file: str | None = None, asof: str | None = None) -> dict:
     """Today's value of every filter replay_position understands (ret3, rv20, dd252, gap, vix ...).
 
@@ -57,7 +70,7 @@ def market_state(bars_file: str, vol_bars_file: str | None = None, asof: str | N
                                date.fromisoformat(asof) if asof else None)
 
 
-@server.tool()
+@tool
 def position_scenario(spot: float, legs: list[str], days: float, moves: list[float] = [-3, -2, -1, 0, 1, 2, 3],
                       after: list[float] = [0]) -> dict:
     """Value of a quoted option position after each percent move in the underlying, before expiry.
@@ -68,7 +81,7 @@ def position_scenario(spot: float, legs: list[str], days: float, moves: list[flo
     return scenario.scenario(spot, [replay.Leg.parse(leg, spot) for leg in legs], days, moves, after)
 
 
-@server.tool()
+@tool
 def replay_position(bars_file: str, spot: float, legs: list[str], days: int, when: list[str] = [],
                     vol_bars_file: str | None = None, pricing: Literal["quote", "vol"] = "quote",
                     vol_now: float | None = None, window: int | None = None, asof: str | None = None) -> dict:
@@ -86,7 +99,7 @@ def replay_position(bars_file: str, spot: float, legs: list[str], days: int, whe
         window=window, asof=date.fromisoformat(asof) if asof else None)
 
 
-@server.tool()
+@tool
 def replay_rest_of_session(bars_file: str, at: str, spot: float | None = None, legs: list[str] = [],
                            when: list[str] = []) -> dict:
     """From a time of day (HH:MM Eastern), how far past sessions moved by the close, and what same-day options paid.
@@ -99,7 +112,7 @@ def replay_rest_of_session(bars_file: str, at: str, spot: float | None = None, l
                                     [replay.Leg.parse(leg, spot) for leg in legs], when=when)
 
 
-@server.tool()
+@tool
 def size_position(wealth: float, floor: float, cost: float, multiples: list[float]) -> dict:
     """Contracts that maximise expected log growth of the money above `floor`.
 
@@ -109,13 +122,13 @@ def size_position(wealth: float, floor: float, cost: float, multiples: list[floa
     return sizing.size(wealth, floor, cost, multiples)
 
 
-@server.tool()
+@tool
 def journal_status(file: str = "journal.jsonl", max_drawdown: float = 0.9) -> dict:
     """Cash, open positions at cost, realized profit, high-water mark, floor and cash still available to risk."""
     return journal.load(file, max_drawdown)
 
 
-@server.tool()
+@tool
 def journal_record(action: Literal["deposit", "buy", "sell"], file: str = "journal.jsonl", amount: float = 0,
                    symbol: str = "", quantity: float = 0, price: float = 0, multiplier: float = 100,
                    fees: float = 0, note: str = "") -> dict:
@@ -124,7 +137,7 @@ def journal_record(action: Literal["deposit", "buy", "sell"], file: str = "journ
                           multiplier=multiplier, fees=fees, note=note)
 
 
-@server.tool()
+@tool
 def journal_check(cost: float, file: str = "journal.jsonl", max_drawdown: float = 0.9) -> dict:
     """Whether spending `cost` on premium still leaves the drawdown floor in cash."""
     return journal.check(file, cost, max_drawdown)
