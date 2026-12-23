@@ -78,6 +78,34 @@ What a quoted position is worth after a move in the underlying, before expiry. E
 trader scenario --spot 100 --leg put:95:1.20 --days 10 --moves -4 -2 0 2 --after 0 3
 ```
 
+### `trader exits`
+
+Replays an entry and exit rule over saved intraday bars of an option's own price. Results are sale price divided by entry price.
+
+```
+trader exits --bars option_5m.json --at 10:00 --take 2 --stop 0.5 --until 15:30
+```
+
+It buys at the open of the first bar at or after `--at` in each session, and sells at `--take` or `--stop` times the entry price, or at `--until`. With no exit it sells at the session's last bar. When one bar spans both levels the stop is taken first, and a bar that opens beyond a level fills at its open. Repeat `--bars` for several contracts.
+
+### `trader chain`
+
+Lists the contracts in a saved option chain nearest a target delta, or nearest the money, with mid, spread, implied volatility and delta. Each row includes a `leg` string to pass to the other commands.
+
+```
+trader chain put --chain chain.json --spot 100 --expiry 2027-01-15 --delta 0.25
+```
+
+The file can be CSV or JSON with a strike, type, bid and ask per contract, under the usual names.
+
+### `trader prob`
+
+The chance that the underlying finishes beyond a level, or touches it before expiry, for a lognormal price with no drift.
+
+```
+trader prob --spot 100 --level 105 --days 30 --vol 25
+```
+
 ### `trader size`
 
 The whole number of contracts that maximises expected log growth of the money above a floor.
@@ -136,17 +164,18 @@ trader iv    put --spot 100 --strike 95 --days 14 --price 1.20
 
 **With a shell.** Install the CLI and copy `skills/trader-helper` into the agent's skills folder.
 
-**Over MCP.** Everything except `wait` is also an MCP server:
+**Over MCP.** Everything except `wait` is also an MCP server (`exits` takes one bar file per call):
 
 ```
 claude mcp add trader-helper -- uvx --from 'git+https://github.com/EricBriscoe/trader-helper[mcp]' trader-mcp
 ```
 
-**As a library.** `from trader_helper import replay, intraday, scenario, sizing, journal, sessions, blackscholes, bars`.
+**As a library.** `from trader_helper import replay, intraday, scenario, exits, chain, probability, sizing, journal, sessions, blackscholes, bars`.
 
 ## Limits
 
-- `replay` holds to expiry on daily closes and `intraday` holds to the close. Neither models a take-profit or a stop.
+- `replay` holds to expiry on daily closes and `intraday` holds to the close. Only `exits` models a take-profit or a stop, and it needs bars of the option itself.
+- `exits` fills at bar prices with no spread or slippage.
 - `--pricing vol` is a model, and `intraday` always charges the quoted premium on past sessions.
 - The holiday calendar follows the exchange's rules, plus past unscheduled closures. It cannot know future ones.
 

@@ -7,7 +7,7 @@ from datetime import date, datetime, time
 from functools import partial
 from pathlib import Path
 
-from . import bars, blackscholes, intraday, journal, replay, scenario, sessions, sizing, watch
+from . import bars, blackscholes, chain, exits, intraday, journal, probability, replay, scenario, sessions, sizing, watch
 
 
 def _option(args) -> dict:
@@ -65,6 +65,24 @@ def _intraday(args):
     return intraday.rest_of_session(
         bars.load_intraday(args.bars), time.fromisoformat(args.at),
         [replay.Leg.parse(leg, args.spot) for leg in args.leg], when=args.when)
+
+
+def _prob(args):
+    return probability.probability(args.spot, args.level, args.days, args.vol / 100)
+
+
+def _chain(args):
+    return chain.pick(chain.load(args.chain), args.spot, args.kind, args.days,
+                      date.fromisoformat(args.expiry) if args.expiry else None, args.delta, args.max_price, args.count)
+
+
+def _exits(args):
+    sessions_ = {}
+    for path in args.bars:
+        for day, day_bars in bars.load_intraday(path).items():
+            sessions_[f"{day} {path}" if len(args.bars) > 1 else day] = day_bars
+    return exits.exits(sessions_, time.fromisoformat(args.at), args.take, args.stop,
+                       time.fromisoformat(args.until) if args.until else None)
 
 
 def _size(args):
@@ -162,6 +180,29 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--when", action="append", default=[], metavar="COND",
                      help="how the session has traded so far, e.g. 'range60<=1', 'fromopen>=0.5', "
                           "'fromhigh<=0.2'; repeatable")
+
+    sub = command("prob", _prob, "Chance of finishing beyond a level, or touching it, by expiry")
+    sub.add_argument("--spot", type=float, required=True)
+    sub.add_argument("--level", type=float, required=True)
+    sub.add_argument("--days", type=float, required=True, help="calendar days to expiry")
+    sub.add_argument("--vol", type=float, required=True, help="annual volatility, percent")
+
+    sub = command("chain", _chain, "List contracts from a saved option chain near a delta or the money")
+    sub.add_argument("kind", choices=("call", "put"))
+    sub.add_argument("--chain", required=True, help="saved option chain, CSV or JSON")
+    sub.add_argument("--spot", type=float, required=True)
+    sub.add_argument("--expiry", help="YYYY-MM-DD, when the file holds several")
+    sub.add_argument("--days", type=float, help="calendar days to expiry, if not counted from the expiry date")
+    sub.add_argument("--delta", type=float, help="target delta, e.g. 0.25; default is nearest the money")
+    sub.add_argument("--max-price", type=float, help="skip contracts asking more than this")
+    sub.add_argument("--count", type=int, default=5)
+
+    sub = command("exits", _exits, "Replay a take-profit, stop and time exit over an option's own intraday bars")
+    sub.add_argument("--bars", action="append", required=True, help="intraday bars of the option; repeatable")
+    sub.add_argument("--at", required=True, help="entry time, HH:MM Eastern")
+    sub.add_argument("--take", type=float, help="sell at this multiple of the entry price, e.g. 2")
+    sub.add_argument("--stop", type=float, help="sell at this multiple of the entry price, e.g. 0.5")
+    sub.add_argument("--until", help="sell at this time if still held, HH:MM Eastern")
 
     sub = command("size", _size, "Growth-optimal number of contracts above a floor")
     sub.add_argument("--wealth", type=float, required=True)

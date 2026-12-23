@@ -10,7 +10,7 @@ from typing import Literal
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import bars, blackscholes, intraday, journal, replay, scenario, sessions, sizing
+from . import bars, blackscholes, chain, exits, intraday, journal, probability, replay, scenario, sessions, sizing
 
 server = MCPServer(
     "trader-helper",
@@ -110,6 +110,30 @@ def replay_rest_of_session(bars_file: str, at: str, spot: float | None = None, l
     """
     return intraday.rest_of_session(bars.load_intraday(bars_file), time.fromisoformat(at),
                                     [replay.Leg.parse(leg, spot) for leg in legs], when=when)
+
+
+@tool
+def move_probability(spot: float, level: float, days: float, vol_pct: float) -> dict:
+    """Chance the underlying finishes beyond `level`, or touches it, within `days` calendar days at `vol_pct` annual volatility."""
+    return probability.probability(spot, level, days, vol_pct / 100)
+
+
+@tool
+def option_chain(chain_file: str, kind: Literal["call", "put"], spot: float, expiry: str | None = None,
+                 days: float | None = None, delta: float | None = None, max_price: float | None = None,
+                 count: int = 5) -> dict:
+    """Contracts from a saved option chain nearest a target delta (or the money), with mid, spread, implied vol and delta."""
+    return chain.pick(chain.load(chain_file), spot, kind, days, date.fromisoformat(expiry) if expiry else None,
+                      delta, max_price, count)
+
+
+@tool
+def replay_exits(bars_file: str, at: str, take: float | None = None, stop: float | None = None,
+                 until: str | None = None) -> dict:
+    """Over saved intraday bars of an option's own price: buy at `at` (HH:MM Eastern), sell at `take` or `stop`
+    times the entry price, or at `until`. Results are sale price divided by entry price."""
+    return exits.exits(bars.load_intraday(bars_file), time.fromisoformat(at), take, stop,
+                       time.fromisoformat(until) if until else None)
 
 
 @tool

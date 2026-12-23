@@ -13,6 +13,9 @@ The `trader` command prints one JSON object per call. Run `trader <command> -h` 
 | Replay a quoted position over past days, to expiry | `trader replay --bars FILE --spot S --leg KIND:STRIKE:PRICE --days N [--when COND] [--window N] [--vol-bars FILE --pricing vol]` |
 | Replay the rest of the session from a time of day | `trader intraday --bars FILE --at HH:MM [--when COND] [--spot S --leg ...]` |
 | Value a position after a move, before expiry | `trader scenario --spot S --leg ... --days N --moves ... --after ...` |
+| Replay a take-profit, stop or time exit on an option's own intraday bars | `trader exits --bars FILE --at HH:MM [--take X] [--stop X] [--until HH:MM]` |
+| Contracts in a saved option chain near a delta or the money | `trader chain call|put --chain FILE --spot S [--expiry YYYY-MM-DD] [--delta D]` |
+| Chance of finishing beyond or touching a level | `trader prob --spot S --level L --days N --vol V` |
 | Contracts that maximise log growth above a floor | `trader size --wealth W --floor F --cost C --replay FILE` (file from `replay --save`) |
 | Check a purchase against the drawdown floor | `trader journal check --cost C` |
 | Record a fill or deposit | `trader journal buy|sell SYMBOL QTY PRICE [--fees F] [--note TEXT]`, `trader journal deposit AMOUNT` |
@@ -24,6 +27,6 @@ The `trader` command prints one JSON object per call. Run `trader <command> -h` 
 Notes:
 
 - Replay results are payoff divided by premium: 1.0 breaks even. Read the `warnings` field.
-- `replay --days` counts trading sessions; `price`, `iv` and `scenario --days` count calendar days.
+- `replay --days` counts trading sessions; `price`, `iv`, `scenario`, `chain` and `prob --days` count calendar days.
 - Record fills with the price the broker reported. Record an expiry as a sell at 0.
 - Run `trader wait` in the background so it wakes you once.

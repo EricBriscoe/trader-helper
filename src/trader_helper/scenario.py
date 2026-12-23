@@ -1,7 +1,6 @@
 """What a quoted option position is worth after a move in the underlying, before expiry.
 
-Use it to decide in advance what to do at each alert level. Each leg keeps the
-implied volatility of its current quote, which is the main thing that can be wrong.
+Each leg keeps the implied volatility of its current quote.
 """
 
 from . import blackscholes

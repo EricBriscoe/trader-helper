@@ -6,7 +6,8 @@ from functools import partial
 
 import pytest
 
-from trader_helper import bars, blackscholes, cli, intraday, journal, replay, scenario, sessions, sizing, watch
+from trader_helper import (bars, blackscholes, chain, cli, exits, intraday, journal, probability, replay, scenario,
+                           sessions, sizing, watch)
 from trader_helper.sessions import ET
 
 
@@ -537,9 +538,110 @@ def test_mcp_tools_report_the_reason_for_an_error():
     with pytest.raises(ToolError, match="later than expiry"):
         asyncio.run(server.call_tool("position_scenario", {"spot": 100, "legs": ["put:95:1.2"], "days": 10,
                                                            "after": [20]}))
-    assert len(asyncio.run(server.list_tools())) == 11
+    assert len(asyncio.run(server.list_tools())) == 14
 
 
 def test_cli_reports_errors_as_json(capsys):
     assert cli.main(["iv", "call", "--spot", "110", "--strike", "100", "--days", "30", "--price", "1"]) == 1
     assert "error" in json.loads(capsys.readouterr().out)
+
+
+# --- probability, chain, exits -----------------------------------------------
+
+def test_probability_matches_simulation():
+    result = probability.probability(100, 105, 30, 0.25)
+    rng, steps, runs = random.Random(1), 400, 4000
+    step_sd = 0.25 * math.sqrt(30 / 365 / steps)
+    finished = touched = 0
+    for _ in range(runs):
+        level, high = 0.0, 0.0
+        for _ in range(steps):
+            level += rng.gauss(-step_sd ** 2 / 2, step_sd)
+            high = max(high, level)
+        finished += level >= math.log(1.05)
+        touched += high >= math.log(1.05)
+    assert result["direction"] == "above"
+    assert result["finish_beyond_pct"] == pytest.approx(finished / runs * 100, abs=2)
+    assert result["touch_pct"] == pytest.approx(touched / runs * 100, abs=3)   # discrete steps touch slightly less
+
+
+def test_probability_is_symmetric_in_log_terms_and_bounded():
+    below = probability.probability(100, 95, 30, 0.25)
+    assert below["direction"] == "below" and 0 < below["finish_beyond_pct"] < below["touch_pct"] < 100
+    assert probability.probability(100, 100, 30, 0.25)["touch_pct"] == 100
+    with pytest.raises(ValueError):
+        probability.probability(100, 0, 30, 0.25)
+
+
+def _chain_file(tmp_path, expiries=("2027-01-15",)):
+    rows = [{"instrument": {"strike_price": str(strike), "type": kind, "expiration_date": expiry},
+             "quote": {"bid_price": f"{value * 0.98:.4f}", "ask_price": f"{value * 1.02:.4f}"}}
+            for expiry in expiries for kind in ("call", "put") for strike in range(90, 111, 2)
+            for value in [blackscholes.price(100, strike, 30 / 365, 0.2, kind)]]
+    rows.append({"instrument": {"strike_price": "100", "type": "call", "expiration_date": expiries[0]}, "quote": {}})
+    file = tmp_path / "chain.json"
+    file.write_text(json.dumps({"results": rows}))
+    return file
+
+
+def test_chain_picks_nearest_delta(tmp_path):
+    result = chain.pick(chain.load(_chain_file(tmp_path)), 100, "put", delta=0.25, count=3, today=date(2026, 12, 16))
+    assert result["days"] == 30 and len(result["contracts"]) == 3
+    middle = result["contracts"][1]
+    assert middle["strike"] == 96 and middle["delta"] == pytest.approx(-0.24, abs=0.02)
+    assert middle["implied_vol_pct"] == pytest.approx(20, abs=0.2) and middle["spread_pct_of_mid"] == 4.0
+    assert replay.Leg.parse(middle["leg"], 100).kind == "put"
+
+
+def test_chain_defaults_to_the_money_and_needs_one_expiry(tmp_path):
+    result = chain.pick(chain.load(_chain_file(tmp_path)), 100, "call", days=30, count=1)
+    assert [row["strike"] for row in result["contracts"]] == [100]
+    several = chain.load(_chain_file(tmp_path, ("2027-01-15", "2027-02-19")))
+    with pytest.raises(ValueError, match="several expiries"):
+        chain.pick(several, 100, "call", days=30)
+    assert chain.pick(several, 100, "call", days=30, expiry=date(2027, 2, 19))["expiry"] == "2027-02-19"
+
+
+def test_chain_rejects_a_file_without_contracts(tmp_path):
+    file = tmp_path / "empty.json"
+    file.write_text("{}")
+    with pytest.raises(ValueError, match="no option contracts"):
+        chain.load(file)
+
+
+def _option_day(prices):
+    """Bars from (open, high, low, close) tuples, half an hour apart from 09:30."""
+    return [bars.IntradayBar(time(9 + (30 + 30 * i) // 60, (30 + 30 * i) % 60), *p) for i, p in enumerate(prices)]
+
+
+def test_exits_take_stop_time_and_last_bar():
+    days = {
+        date(2027, 1, 4): _option_day([(1, 1.2, 0.9, 1.1), (1.1, 2.4, 1.0, 2.2)]),            # reaches 2x
+        date(2027, 1, 5): _option_day([(1, 1.1, 0.8, 0.9), (0.9, 2.5, 0.4, 2.0)]),            # both: stop first
+        date(2027, 1, 6): _option_day([(1, 1.1, 0.9, 1.0), (0.3, 0.4, 0.2, 0.3)]),            # gaps through the stop
+        date(2027, 1, 7): _option_day([(1, 1.1, 0.9, 1.0), (1.0, 1.3, 0.9, 1.2), (1.2, 5, 0.1, 1.5)]),  # time exit
+    }
+    result = exits.exits(days, time(9, 30), take=2, stop=0.5, until=time(10, 30))
+    assert [(t["multiple"], t["exit"]) for t in result["trades"]] == [(2, "take"), (0.5, "stop"), (0.3, "stop"), (1.2, "time")]
+    assert result["exits"] == {"stop": 2, "take": 1, "time": 1} and result["multiples"]["mean"] == 1.0
+    held = exits.exits(days, time(10, 0))
+    assert [t["multiple"] for t in held["trades"]] == [2.0, 2.222, 1.0, 1.5] and held["exits"] == {"last bar": 4}
+
+
+def test_exits_rejects_bad_levels_and_missing_sessions():
+    days = {date(2027, 1, 4): _option_day([(1, 1, 1, 1)])}
+    with pytest.raises(ValueError, match="multiples of the entry"):
+        exits.exits(days, time(9, 30), take=0.5)
+    with pytest.raises(ValueError, match="no session"):
+        exits.exits(days, time(15, 0))
+
+
+def test_cli_prob_chain_and_exits(tmp_path, capsys):
+    assert cli.main(["prob", "--spot", "100", "--level", "105", "--days", "30", "--vol", "25"]) == 0
+    assert json.loads(capsys.readouterr().out)["direction"] == "above"
+    assert cli.main(["chain", "put", "--chain", str(_chain_file(tmp_path)), "--spot", "100", "--days", "30"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["contracts"]) == 5
+    file = tmp_path / "option.csv"
+    file.write_text("time,open,high,low,close\n2027-01-04T09:30,1,1.2,0.9,1.1\n2027-01-04T10:00,1.1,2.4,1,2.2\n")
+    assert cli.main(["exits", "--bars", str(file), "--at", "09:30", "--take", "2"]) == 0
+    assert json.loads(capsys.readouterr().out)["exits"] == {"take": 1}
