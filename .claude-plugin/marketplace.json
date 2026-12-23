@@ -1,0 +1,12 @@
+{
+  "name": "trader-helper",
+  "owner": { "name": "Eric Briscoe" },
+  "description": "Marketplace for the trader-helper plugin",
+  "plugins": [
+    {
+      "name": "trader-helper",
+      "source": "./",
+      "description": "Option math, replay backtests, sizing, a trade journal, market sessions and alerts for trading agents"
+    }
+  ]
+}

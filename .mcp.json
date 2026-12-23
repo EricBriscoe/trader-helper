@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "trader-helper": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/EricBriscoe/trader-helper[mcp]", "trader-mcp"]
+    }
+  }
+}

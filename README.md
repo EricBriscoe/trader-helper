@@ -1,0 +1,159 @@
+# trader-helper
+
+Small command-line tools for an AI agent that trades options, or for the person supervising one: option math, replaying a quoted position over price history, position sizing, a trade journal with a drawdown floor, market sessions, and alerts.
+
+It places no orders. You hand it quotes and files of price bars, and it hands back JSON. The only thing it fetches itself is a live price while waiting on an alert, and only if you ask it to.
+
+The core has no dependencies, just Python 3.11 or newer.
+
+```
+uv tool install git+https://github.com/EricBriscoe/trader-helper
+```
+
+## Commands
+
+Every command prints one JSON object. Run `trader <command> -h` for all flags.
+
+### `trader state`
+
+Current values of the market-state measures that `replay` can filter on.
+
+```
+trader state --bars spy_daily.csv --vol-bars vix_daily.csv
+```
+
+### `trader replay`
+
+Replays a quoted option position over past days, held to expiry. Results are payoff divided by premium, so 1.0 breaks even.
+
+```
+trader replay --bars spy_daily.csv --vol-bars vix_daily.csv \
+  --spot 100 --leg put:95:1.20 --days 10 --when 'ret5<=-2' --window 5 --pricing vol
+```
+
+A leg is `KIND:STRIKE:PRICE`. Several `--leg` flags make a combined position. `--days` counts trading sessions to expiry.
+
+| `--when` filter | Meaning |
+| --- | --- |
+| `ret5<=-2` | percent return over the last 5 sessions |
+| `rv20>=15` | annualised realized volatility over 20 sessions, in percent |
+| `dd252>=10` | percent below the highest close of the last 252 sessions |
+| `gap<=-1` | percent from the prior close to the open |
+| `vix>=30` | close of the volatility index in `--vol-bars` |
+| `month==6`, `dow==0` | calendar month, day of week (Monday is 0) |
+
+| Output | Meaning |
+| --- | --- |
+| `matching_days` | every day that matched the filters |
+| `independent_episodes` | matching days whose holding periods do not overlap, with a 90% interval for the mean |
+| `all_days_baseline` | the same position with no filter |
+| `same_calendar_window` | with `--window N`, one average per year for dates within N days of today's |
+| `by_period` | independent episodes split into early, middle and late years |
+| `warnings` | notes on sample size and pricing |
+
+`--pricing quote` charges the quoted premium, as a share of spot, on every past day. `--pricing vol` reprices each leg on each past day from the volatility index, keeping the quote's ratio of implied volatility to the index.
+
+Bars can be CSV or JSON. The loader finds the columns under the usual names (`date` or `begins_at`, `close` or `close_price`, and so on), so a saved broker response, a FRED download or an Alpha Vantage response usually works as is.
+
+### `trader intraday`
+
+The same for the rest of the trading day, for options that expire at the close.
+
+```
+trader intraday --bars spy_5m.json --at 13:00 --when 'range60<=1' \
+  --spot 100 --leg call:101:0.30 --leg put:99:0.30
+```
+
+`--when` describes the session up to the entry: `range60` (high-to-low range of the last 60 minutes, as a percent of price), `fromopen`, `fromhigh`, `fromlow`, `gap`, `dow`, `month`.
+
+The output has `move_to_close_pct` (the distribution of the move from the entry to the close, for matching sessions and for all sessions), `payoff_multiple` when legs are given, and `premium_pct_of_spot`. Leave out `--leg` to get the move distribution alone.
+
+Bar timestamps with a UTC offset are converted to Eastern. Bars outside the regular session are dropped, including after 1:00 PM on half days, and a day still in progress is not scored.
+
+### `trader scenario`
+
+What a quoted position is worth after a move in the underlying, before expiry. Each leg keeps the implied volatility of its quote.
+
+```
+trader scenario --spot 100 --leg put:95:1.20 --days 10 --moves -4 -2 0 2 --after 0 3
+```
+
+### `trader size`
+
+The whole number of contracts that maximises expected log growth of the money above a floor.
+
+```
+trader replay ... --save replay.json
+trader size --wealth 5000 --floor 500 --cost 120 --replay replay.json
+```
+
+Or pass equally likely outcomes directly with `--multiples 0 0 0 2 5`.
+
+### `trader journal`
+
+An append-only file of deposits and fills. It derives cash, open positions at cost, realized profit per trade, a performance summary, the high-water mark, the floor, and the cash still available to put at risk.
+
+```
+trader journal deposit 5000
+trader journal check --cost 120
+trader journal buy  'SPY 2027-01-15 95P' 1 1.20 --fees 0.05 --note 'entry'
+trader journal sell 'SPY 2027-01-15 95P' 1 2.00 --fees 0.05
+trader journal status
+```
+
+`--max-drawdown 0.9` (the default) puts the floor at 10% of the peak. It is long-only and values open positions at cost. Record an expiry as a sell at 0.
+
+### `trader market` and `trader wait`
+
+```
+trader market --through 2027-01-15
+trader wait --until open
+trader wait --until 15:30 --when 'SPY<=95' --when 'SPY>=105' --source alphavantage
+trader wait --when 'SPY<=95' --quote-cmd './quote.sh {symbol}'
+```
+
+`market` reports whether the US regular session is open and when that changes, with NYSE holidays and 1:00 PM early closes. `--through` adds the number of sessions left to a date.
+
+`wait` blocks until a time arrives or a price level is crossed, then says which. `--source alphavantage` needs a key in `ALPHAVANTAGE_API_KEY`. `--quote-cmd` is any command that takes the symbol and prints a number. After 5 failed quotes in a row it exits with an error.
+
+### `trader price` and `trader iv`
+
+Black-Scholes value, greeks and implied volatility. `--days` are calendar days.
+
+```
+trader price put --spot 100 --strike 95 --days 14 --vol 20
+trader iv    put --spot 100 --strike 95 --days 14 --price 1.20
+```
+
+## Using it from an agent
+
+**As a Claude Code plugin.** This installs the skill and the MCP server together:
+
+```
+/plugin marketplace add EricBriscoe/trader-helper
+/plugin install trader-helper@trader-helper
+```
+
+**With a shell.** Install the CLI and copy `skills/trader-helper` into the agent's skills folder.
+
+**Over MCP.** Everything except `wait` is also an MCP server:
+
+```
+claude mcp add trader-helper -- uvx --from 'git+https://github.com/EricBriscoe/trader-helper[mcp]' trader-mcp
+```
+
+**As a library.** `from trader_helper import replay, intraday, scenario, sizing, journal, sessions, blackscholes, bars`.
+
+## Limits
+
+- `replay` holds to expiry on daily closes and `intraday` holds to the close. Neither models a take-profit or a stop.
+- `--pricing vol` is a model, and `intraday` always charges the quoted premium on past sessions.
+- The holiday calendar follows the exchange's rules and does not know about unscheduled closures.
+
+This is not financial advice.
+
+## Development
+
+```
+uv run --extra mcp pytest
+```

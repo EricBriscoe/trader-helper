@@ -1,0 +1,25 @@
+[project]
+name = "trader-helper"
+version = "0.1.0"
+description = "Small, honest tools for trading agents: option math, conditional replay backtests, growth-optimal sizing, a trade journal with a drawdown floor, market sessions and price alerts."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.4"]
+
+[project.scripts]
+trader = "trader_helper.cli:main"
+trader-mcp = "trader_helper.mcp_server:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/trader_helper"]
