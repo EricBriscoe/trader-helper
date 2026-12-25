@@ -77,12 +77,13 @@ def _chain(args):
 
 
 def _exits(args):
-    sessions_ = {}
+    contracts = {}
     for path in args.bars:
-        for day, day_bars in bars.load_intraday(path).items():
-            sessions_[f"{day} {path}" if len(args.bars) > 1 else day] = day_bars
-    return exits.exits(sessions_, time.fromisoformat(args.at), args.take, args.stop,
-                       time.fromisoformat(args.until) if args.until else None)
+        contracts |= bars.load_intraday_all(path)
+    at = time.fromisoformat(args.at)
+    sessions_ = exits.nearest(contracts, bars.load_intraday(args.underlying), at, args.kind, args.otm,
+                              args.when) if args.underlying else exits.every(contracts)
+    return exits.exits(sessions_, at, args.take, args.stop, time.fromisoformat(args.until) if args.until else None)
 
 
 def _size(args):
@@ -198,11 +199,18 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--count", type=int, default=5)
 
     sub = command("exits", _exits, "Replay a take-profit, stop and time exit over an option's own intraday bars")
-    sub.add_argument("--bars", action="append", required=True, help="intraday bars of the option; repeatable")
+    sub.add_argument("--bars", action="append", required=True,
+                     help="intraday bars of the option, one contract or a saved response holding several; repeatable")
     sub.add_argument("--at", required=True, help="entry time, HH:MM Eastern")
     sub.add_argument("--take", type=float, help="sell at this multiple of the entry price, e.g. 2")
     sub.add_argument("--stop", type=float, help="sell at this multiple of the entry price, e.g. 0.5")
     sub.add_argument("--until", help="sell at this time if still held, HH:MM Eastern")
+    sub.add_argument("--underlying", help="intraday bars of the underlying: trade one contract per session, "
+                                          "the --kind expiring that day nearest --otm")
+    sub.add_argument("--kind", choices=("call", "put"))
+    sub.add_argument("--otm", type=float, default=0, help="percent out of the money at the entry; default 0")
+    sub.add_argument("--when", action="append", default=[], metavar="COND",
+                     help="how the underlying has traded so far, as in `intraday`; repeatable")
 
     sub = command("size", _size, "Growth-optimal number of contracts above a floor")
     sub.add_argument("--wealth", type=float, required=True)

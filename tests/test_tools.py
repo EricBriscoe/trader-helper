@@ -93,6 +93,51 @@ def test_load_refuses_intraday_bars(tmp_path):
         bars.load(file)
 
 
+def _quote(stamp, price, **extra):
+    """One bar as a broker writes it, with all four prices the same."""
+    return {"begins_at": stamp, **{f"{field}_price": price for field in ("open", "high", "low", "close")}} | extra
+
+
+def test_load_drops_the_providers_gap_fill_bars(tmp_path):
+    file = tmp_path / "raw.json"
+    file.write_text(json.dumps({"results": [{"symbol": "XYZ", "bars": [
+        _quote("2027-01-08T15:00:00Z", "5"),
+        _quote("2027-01-11T15:00:00Z", "5", interpolated=True),   # a session the provider holds nothing for
+        _quote("2027-01-12T15:00:00Z", "6"),
+        _quote("2027-01-12T15:30:00Z", "6", interpolated=True)]}]}))
+    loaded = bars.load_intraday(file)
+    assert list(loaded) == [date(2027, 1, 8), date(2027, 1, 12)] and len(loaded[date(2027, 1, 12)]) == 1
+
+
+def test_load_reads_index_bars(tmp_path):
+    file = tmp_path / "index.json"
+    file.write_text(json.dumps([{"begins_at": "2027-01-11T00:00:00Z", "open_value": "20", "high_value": "22",
+                                 "low_value": "19", "close_value": "21"}]))
+    assert bars.load(file) == [bars.Bar(date(2027, 1, 11), 20, 22, 19, 21)]
+
+
+def test_load_asks_which_symbol_when_a_file_holds_several(tmp_path):
+    file = tmp_path / "two.json"
+    file.write_text(json.dumps({"results": [{"symbol": "AAA", "bars": [_quote("2027-01-11T00:00:00Z", "1")]},
+                                            {"symbol": "BBB", "bars": [_quote("2027-01-11T00:00:00Z", "2")]}]}))
+    assert bars.load(f"{file}#BBB")[0].close == 2
+    for path in (file, f"{file}#CCC"):
+        with pytest.raises(ValueError, match="AAA, BBB"):
+            bars.load(path)
+
+
+def test_load_intraday_all_reads_every_contract_that_traded(tmp_path):
+    file = tmp_path / "contracts.json"
+    file.write_text(json.dumps({"results": [
+        {"occ_symbol": "XYZ   270111P00099000", "symbol": "XYZ", "bars": [_quote("2027-01-11T15:30:00", "1")]},
+        {"occ_symbol": "XYZ   270111P00100000", "symbol": "XYZ",
+         "bars": [_quote("2027-01-11T15:30:00", "2", interpolated=True)]}]}))
+    assert list(bars.load_intraday_all(file)) == ["XYZ270111P00099000"]
+    unnamed = tmp_path / "option.csv"
+    unnamed.write_text("time,close\n2027-01-11T15:30,1\n")
+    assert list(bars.load_intraday_all(unnamed)) == [str(unnamed)]
+
+
 # --- Sessions ----------------------------------------------------------------
 
 def test_2026_holidays_and_early_closes():
@@ -209,6 +254,16 @@ def test_same_calendar_window_straddles_new_year():
     assert result["same_calendar_window"]["n"] == 3
 
 
+def test_replay_enters_a_fixed_number_of_sessions_before_month_end():
+    days = [day for n in range(120) if sessions.session(day := date(2026, 5, 1) + timedelta(n))]
+    history = [bars.Bar(day, 100, 100, 100, 100) for day in days]   # through Friday 28 August
+    dates = lambda *when: [episode["date"] for episode in replay.replay(
+        history, [replay.Leg("call", 1.0, 0.01)], days=1, when=when)["latest_episodes"]]
+    assert dates("left==0") == ["2026-05-29", "2026-06-30", "2026-07-31"]
+    assert dates("month==6", "left==1") == ["2026-06-29"]
+    assert replay.market_state(history)["left"] == 1   # Monday 31 August is still to come
+
+
 def test_asof_hides_everything_after_it():
     history = _bars([100 + (i % 5) for i in range(200)])
     cut = history[99].date
@@ -230,7 +285,7 @@ def test_market_state_reports_the_filterable_features():
 
 
 def test_market_state_omits_what_it_cannot_know():
-    assert set(replay.market_state(_bars([100, 101]))) == {"asof", "close", "ret1", "gap"}
+    assert set(replay.market_state(_bars([100, 101]))) == {"asof", "close", "ret1", "gap", "left"}
 
 
 def test_asof_before_the_first_bar_is_an_error():
@@ -634,6 +689,69 @@ def test_exits_rejects_bad_levels_and_missing_sessions():
         exits.exits(days, time(9, 30), take=0.5)
     with pytest.raises(ValueError, match="no session"):
         exits.exits(days, time(15, 0))
+
+
+def _listed():
+    """Puts and calls expiring Monday 11 January 2027, and puts expiring the day after."""
+    flat = _option_day([(1, 1, 1, 1)])
+    monday, tuesday = date(2027, 1, 11), date(2027, 1, 12)
+    contracts = {"XYZ270111P00099000": {monday: flat}, "XYZ270111P00100000": {monday: flat},
+                 "XYZ270111C00099000": {monday: flat}, "XYZ270111C00100000": {monday: flat},
+                 "XYZ270112P00099000": {monday: flat, tuesday: flat},   # on Monday it has a day still to run
+                 "XYZ270112P00097000": {tuesday: flat},
+                 "XYZ270111P00099200": {date(2027, 1, 8): flat}}        # nothing traded on its expiry day
+    # At 15:30 the underlying is at 100.2 on Monday and 98.1 on Tuesday.
+    return contracts, {monday: _session([100, 100, 100.2, 100]), tuesday: _session([100, 100, 98.1, 98])}
+
+
+def test_nearest_picks_each_sessions_expiring_contract_by_strike_distance():
+    picked = exits.nearest(*_listed(), time(15, 30), "put", otm=1)   # one percent below: 99.2, then 97.1
+    assert list(picked) == ["2027-01-11 XYZ270111P00099000", "2027-01-12 XYZ270112P00097000"]
+    assert list(exits.nearest(*_listed(), time(15, 30), "call", otm=-1)) == ["2027-01-11 XYZ270111C00099000"]
+
+
+def test_nearest_filters_on_how_the_underlying_has_traded():
+    picked = exits.nearest(*_listed(), time(15, 30), "put", otm=1, when=["fromopen<=-1"])
+    assert list(picked) == ["2027-01-12 XYZ270112P00097000"]
+
+
+def test_nearest_takes_a_strike_just_past_the_end_of_those_on_file():
+    # At the money is 100.2 on Monday. The highest put on file is 100, and no listed strike could be nearer.
+    assert list(exits.nearest(*_listed(), time(15, 30), "put")) == [
+        "2027-01-11 XYZ270111P00100000", "2027-01-12 XYZ270112P00099000"]
+
+
+def test_nearest_skips_a_session_when_a_nearer_strike_may_exist_off_file():
+    # Monday's puts are one apart and 2% out is 98.2, so a 98 put would be nearer than the 99 on file.
+    assert list(exits.nearest(*_listed(), time(15, 30), "put", otm=2)) == ["2027-01-12 XYZ270112P00097000"]
+    # The same inside a gap: with 97, 98 and 100 on file, 99.2 calls for a 99 that is missing.
+    contracts, underlying = _listed()
+    gap = {f"XYZ270111P{strike:05d}000": sessions for strike, sessions in (
+        (97, contracts["XYZ270111P00099000"]), (98, contracts["XYZ270111P00099000"]), (100, contracts["XYZ270111P00100000"]))}
+    with pytest.raises(ValueError, match="no session"):
+        exits.nearest(gap, underlying, time(15, 30), "put", otm=1)
+    with pytest.raises(ValueError, match="no session"):
+        exits.nearest(*_listed(), time(15, 30), "put", otm=5)
+    with pytest.raises(ValueError, match="OCC"):
+        exits.nearest({"option.csv": {}}, {}, time(15, 30), "put", otm=1)
+
+
+def test_cli_exits_picks_contracts_from_a_file_of_several(tmp_path, capsys):
+    underlying = tmp_path / "underlying.csv"
+    underlying.write_text("time,open,high,low,close\n2027-01-11T15:00,100,100,100,100\n2027-01-11T15:30,100,100,100,100\n")
+    options = tmp_path / "options.json"
+    options.write_text(json.dumps({"results": [
+        {"occ_symbol": "XYZ   270111P00099000", "bars": [_quote("2027-01-11T15:30:00", "1") | {"close_price": "3"}]},
+        {"occ_symbol": "XYZ   270111P00100000", "bars": [_quote("2027-01-11T15:30:00", "2")]}]}))
+    args = ["exits", "--bars", str(options), "--at", "15:30"]
+    assert cli.main(args + ["--underlying", str(underlying), "--kind", "put", "--otm", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["trades"] == [
+        {"date": "2027-01-11 XYZ270111P00099000", "entry": 1.0, "multiple": 3.0, "exit": "last bar", "exit_bar": "15:30"}]
+    assert cli.main(args) == 0   # without an underlying, every contract in the file is a trade
+    assert json.loads(capsys.readouterr().out)["multiples"]["n"] == 2
+    mcp_server = pytest.importorskip("trader_helper.mcp_server")
+    over_mcp = mcp_server.replay_exits(str(options), "15:30", underlying_file=str(underlying), kind="put", otm=1)
+    assert [trade["date"] for trade in over_mcp["trades"]] == ["2027-01-11 XYZ270111P00099000"]
 
 
 def test_cli_prob_chain_and_exits(tmp_path, capsys):

@@ -1,6 +1,6 @@
 {
   "name": "trader-helper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Option math, replay backtests, sizing, a trade journal, market sessions and alerts for trading agents",
   "author": { "name": "Eric Briscoe" },
   "repository": "https://github.com/EricBriscoe/trader-helper",

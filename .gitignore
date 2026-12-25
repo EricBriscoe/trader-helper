@@ -4,3 +4,4 @@ __pycache__/
 dist/
 uv.lock
 journal.jsonl
+agent.sqlite
