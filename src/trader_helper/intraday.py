@@ -5,8 +5,10 @@ today so far, how far did the price go by the close, and what did an option at
 this strike distance and price pay?" Each session counts once.
 """
 
+from collections.abc import Iterator, Sequence
 from datetime import date, datetime, time, timedelta
 from statistics import mean, pstdev, quantiles
+from typing import Any
 
 from . import sessions as market
 from .bars import IntradayBar
@@ -62,36 +64,43 @@ def _complete(day: date, bars: list[IntradayBar]) -> bool:
     return (datetime.combine(day, bars[-1].start) + width).time() >= hours[1].time()
 
 
-def rest_of_session(sessions: dict[date, list[IntradayBar]], at: time, legs: list[Leg] = (),
-                    when: list[str] = ()) -> dict:
-    """Enter at `at` in every past session matching `when` and hold to that session's close.
-
-    The entry price is the open of the first bar starting at or after `at`. Legs are charged
-    today's premium as a share of the price, so compare `move_pct.mean_abs` against what
-    the options cost on the day you are looking at, not only the payoff multiples.
-    """
+def entries(sessions: dict[date, list[IntradayBar]], at: time,
+            when: Sequence[str] = ()) -> Iterator[tuple[date, float, float, bool]]:
+    """Each complete session with a bar at or after `at`: its date, the open of that bar, the close, and whether it matches `when`."""
     conditions = _parse_conditions(list(when), {"range": 90})
-    cost = sum(leg.price for leg in legs)
-    rows = []  # (day, percent move to the close, payoff multiple, matches the filter)
     prior_close = None
     for day, bars in sessions.items():
         after = [bar for bar in bars if bar.start >= at]
         if after and _complete(day, bars):
             entry = after[0].open
             before = bars[:len(bars) - len(after)]
-            move = bars[-1].close / entry
-            multiple = sum(max(0.0, (move - leg.moneyness) * (1 if leg.kind == "call" else -1))
-                           for leg in legs) / cost if legs else None
             values = ((_feature(name, n, entry, at, before, day, bars[0].open, prior_close), compare, level)
                       for name, n, compare, level in conditions)
-            matched = all(value is not None and compare(value, level) for value, compare, level in values)
-            rows.append((day, (move - 1) * 100, multiple, matched))
+            yield day, entry, bars[-1].close, all(
+                value is not None and compare(value, level) for value, compare, level in values)
         prior_close = bars[-1].close
+
+
+def rest_of_session(sessions: dict[date, list[IntradayBar]], at: time, legs: Sequence[Leg] = (),
+                    when: Sequence[str] = ()) -> dict:
+    """Enter at `at` in every past session matching `when` and hold to that session's close.
+
+    The entry price is the open of the first bar starting at or after `at`. Legs are charged
+    today's premium as a share of the price, so compare `move_pct.mean_abs` against what
+    the options cost on the day you are looking at, not only the payoff multiples.
+    """
+    cost = sum(leg.price for leg in legs)
+    rows = []  # (day, percent move to the close, payoff multiple, matches the filter)
+    for day, entry, close, matched in entries(sessions, at, when):
+        move = close / entry
+        multiple = sum(max(0.0, (move - leg.moneyness) * (1 if leg.kind == "call" else -1))
+                       for leg in legs) / cost if legs else 0.0
+        rows.append((day, (move - 1) * 100, multiple, matched))
     if not rows:
         raise ValueError(f"no complete session has a bar at or after {at:%H:%M}")
     matching = [row for row in rows if row[3]]
 
-    out = {
+    out: dict[str, Any] = {
         "entry_time": f"{at:%H:%M}",
         "history": f"{rows[0][0]} to {rows[-1][0]}",
         "move_to_close_pct": {"matching_sessions": _moves([row[1] for row in matching]),

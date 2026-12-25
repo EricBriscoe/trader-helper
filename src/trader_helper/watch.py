@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import time
+from collections.abc import Sequence
 from datetime import datetime
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -55,7 +56,7 @@ def alphavantage(symbol: str) -> float:
 SOURCES = {"alphavantage": alphavantage}
 
 
-def watch(conditions: list[str] = (), get_quote=None, until: datetime | None = None,
+def watch(conditions: Sequence[str] = (), get_quote=None, until: datetime | None = None,
           interval: float = 20, sleep=time.sleep) -> dict:
     """Return when any condition is met or `until` passes, saying which.
 

@@ -8,6 +8,7 @@ the high-water mark and the cash that may still be put at risk. Long positions o
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 
 def record(path: str | Path, action: str, *, amount: float = 0, symbol: str = "", quantity: float = 0,
@@ -18,7 +19,7 @@ def record(path: str | Path, action: str, *, amount: float = 0, symbol: str = ""
     A fill that breaks the drawdown floor is still recorded, because it happened: `check` is the
     gate to use before ordering. An event that would leave cash negative is refused as a typo.
     """
-    event = {"at": (at or datetime.now().astimezone()).isoformat(timespec="seconds"), "action": action}
+    event: dict[str, Any] = {"at": (at or datetime.now().astimezone()).isoformat(timespec="seconds"), "action": action}
     if action == "deposit":
         event["amount"] = amount
     elif action in ("buy", "sell"):

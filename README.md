@@ -41,6 +41,7 @@ A leg is `KIND:STRIKE:PRICE`. Several `--leg` flags make a combined position. `-
 | `gap<=-1` | percent from the prior close to the open |
 | `vix>=30` | close of the volatility index in `--vol-bars` |
 | `month==6`, `dow==0` | calendar month, day of week (Monday is 0) |
+| `left==0` | trading sessions left in the month, by the exchange calendar: 0 on its last session |
 
 | Output | Meaning |
 | --- | --- |
@@ -53,7 +54,9 @@ A leg is `KIND:STRIKE:PRICE`. Several `--leg` flags make a combined position. `-
 
 `--pricing quote` charges the quoted premium, as a share of spot, on every past day. `--pricing vol` reprices each leg on each past day from the volatility index, keeping the quote's ratio of implied volatility to the index.
 
-Bars can be CSV or JSON. The loader finds the columns under the usual names (`date` or `begins_at`, `close` or `close_price`, and so on), so a saved broker response, a FRED download or an Alpha Vantage response usually works as is.
+`--window` compares calendar dates. To line entries up by trading session instead, filter on `left` and let `--days` set the exit: `--when 'month==6' --when 'left==0' --days 3` enters at the last close of each June and holds to the third session of July.
+
+Bars can be CSV or JSON. The loader finds the columns under the usual names (`date` or `begins_at`, `close` or `close_price`, and so on), so a saved broker response, a FRED download or an Alpha Vantage response usually works as is. A bar the provider marks `interpolated` is dropped: it fills a gap in the provider's data, and no trade happened at it. When a file holds bars for several symbols, name one after a `#`, as in `--bars response.json#SPY`.
 
 ### `trader intraday`
 
@@ -86,7 +89,16 @@ Replays an entry and exit rule over saved intraday bars of an option's own price
 trader exits --bars option_5m.json --at 10:00 --take 2 --stop 0.5 --until 15:30
 ```
 
-It buys at the open of the first bar at or after `--at` in each session, and sells at `--take` or `--stop` times the entry price, or at `--until`. With no exit it sells at the session's last bar. When one bar spans both levels the stop is taken first, and a bar that opens beyond a level fills at its open. Repeat `--bars` for several contracts.
+It buys at the open of the first bar at or after `--at` in each session, and sells at `--take` or `--stop` times the entry price, or at `--until`. With no exit it sells at the session's last bar. When one bar spans both levels the stop is taken first, and a bar that opens beyond a level fills at its open. Repeat `--bars` for several contracts. A saved response holding several contracts is read whole.
+
+With bars of the underlying it trades one contract per session, chosen the way an order would be:
+
+```
+trader exits --bars options_5m.json --underlying spy_5m.json --kind call --otm 0.5 \
+  --at 13:00 --when 'range60<=1' --take 2 --until 15:30
+```
+
+Each session it takes the `--kind` expiring that day whose strike is nearest `--otm` percent out of the money at the entry, in sessions matching `--when` (the same filters as `intraday`). Contracts are told apart by OCC symbol, such as `SPY270115P00095000`. A session is skipped when the wanted strike lies outside the strikes on file for it. This is `intraday` with what the option really cost on each day.
 
 ### `trader chain`
 
@@ -164,7 +176,7 @@ trader iv    put --spot 100 --strike 95 --days 14 --price 1.20
 
 **With a shell.** Install the CLI and copy `skills/trader-helper` into the agent's skills folder.
 
-**Over MCP.** Everything except `wait` is also an MCP server (`exits` takes one bar file per call):
+**Over MCP.** Everything except `wait` is also an MCP server (`exits` takes one file of option bars per call):
 
 ```
 claude mcp add trader-helper -- uvx --from 'git+https://github.com/EricBriscoe/trader-helper[mcp]' trader-mcp
@@ -176,7 +188,7 @@ claude mcp add trader-helper -- uvx --from 'git+https://github.com/EricBriscoe/t
 
 - `replay` holds to expiry on daily closes and `intraday` holds to the close. Only `exits` models a take-profit or a stop, and it needs bars of the option itself.
 - `exits` fills at bar prices with no spread or slippage.
-- `--pricing vol` is a model, and `intraday` always charges the quoted premium on past sessions.
+- `--pricing vol` is a model, and `intraday` always charges the quoted premium on past sessions. `exits` with `--underlying` uses each session's own option prices instead.
 - The holiday calendar follows the exchange's rules, plus past unscheduled closures. It cannot know future ones.
 
 This is not financial advice.

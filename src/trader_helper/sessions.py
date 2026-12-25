@@ -87,7 +87,7 @@ def status(now: datetime) -> dict:
     """Whether the regular session is open, and when it next changes."""
     now = now.astimezone(ET)
     hours = session(now.date())
-    is_open = bool(hours) and hours[0] <= now < hours[1]
+    is_open = hours is not None and hours[0] <= now < hours[1]
     change = next_close(now) if is_open else next_open(now)
     result = {
         "now": now.isoformat(timespec="seconds"),
@@ -95,7 +95,7 @@ def status(now: datetime) -> dict:
         "closes" if is_open else "opens": change.isoformat(timespec="minutes"),
         "seconds_until_change": int(change.timestamp() - now.timestamp()),  # exact across clock changes
     }
-    if change.time() == EARLY_CLOSE or (not is_open and session(change.date())[1].time() == EARLY_CLOSE):
+    if change.time() == EARLY_CLOSE or (not is_open and _closes_early(change.date())):
         result["early_close"] = "13:00"
     return result
 
@@ -107,6 +107,7 @@ def sessions_until(now: datetime, last: date) -> int:
         if closes.date() > last:
             return count
         count += closes > now
+    return count
 
 
 def parse_when(text: str, now: datetime) -> datetime:

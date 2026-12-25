@@ -8,13 +8,16 @@ calendar window in every year.
 
 import random
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from math import sqrt
 from statistics import mean, median
+from typing import Any
 
 from . import blackscholes
 from .bars import Bar, realized_vol
+from .sessions import ET, sessions_until
 
 _CONDITION = re.compile(r"([a-z]+?)(\d*)(<=|>=|==|<|>)(-?\d+(?:\.\d+)?)")
 _COMPARE = {
@@ -58,7 +61,11 @@ def _feature(name: str, days: int, i: int, bars: list[Bar], closes: list[float],
         return bars[i].date.month
     if name == "dow":      # Monday is 0
         return bars[i].date.weekday()
-    raise ValueError(f"unknown feature {name!r}; use ret<N>, rv<N>, dd<N>, gap, vix, month or dow")
+    if name == "left":     # sessions left in the month after this one, by the exchange calendar
+        day = bars[i].date
+        month_end = date(day.year + day.month // 12, day.month % 12 + 1, 1) - timedelta(1)
+        return sessions_until(datetime.combine(day, time.max, ET), month_end)
+    raise ValueError(f"unknown feature {name!r}; use ret<N>, rv<N>, dd<N>, gap, vix, month, dow or left")
 
 
 def _parse_conditions(when: list[str], defaults: dict[str, int] = {"ret": 1, "rv": 20, "dd": 252}):
@@ -80,7 +87,7 @@ def _through(bars: list[Bar], asof: date | None) -> list[Bar]:
     return kept
 
 
-def market_state(bars: list[Bar], vol_bars: list[Bar] = (), asof: date | None = None) -> dict:
+def market_state(bars: list[Bar], vol_bars: Sequence[Bar] = (), asof: date | None = None) -> dict:
     """Today's value of every feature `replay` can filter on, so filters describe the real present."""
     bars = _through(bars, asof)
     asof = bars[-1].date
@@ -88,8 +95,8 @@ def market_state(bars: list[Bar], vol_bars: list[Bar] = (), asof: date | None = 
     vol = {bar.date: bar.close for bar in vol_bars}
     i = len(bars) - 1
     names = [("ret", 1), ("ret", 3), ("ret", 5), ("ret", 10), ("rv", 10), ("rv", 20), ("dd", 252), ("gap", 0),
-             ("vix", 0)]
-    state = {"asof": bars[i].date.isoformat(), "close": closes[i]}
+             ("vix", 0), ("left", 0)]
+    state: dict[str, Any] = {"asof": bars[i].date.isoformat(), "close": closes[i]}
     for name, days in names:
         value = _feature(name, days, i, bars, closes, vol)
         if value is not None:
@@ -117,7 +124,7 @@ def _summary(multiples: list[float]) -> dict:
 
 def _independent(indices: list[int], days: int) -> list[int]:
     """Drop entries that start before the previous kept trade has expired."""
-    kept = []
+    kept: list[int] = []
     for i in indices:
         if not kept or i - kept[-1] >= days:
             kept.append(i)
@@ -133,7 +140,7 @@ def _mean_interval(multiples: list[float]) -> list[float] | None:
     return [round(means[100], 3), round(means[1899], 3)]
 
 
-def replay(bars: list[Bar], legs: list[Leg], days: int, when: list[str] = (), vol_bars: list[Bar] = (),
+def replay(bars: list[Bar], legs: list[Leg], days: int, when: Sequence[str] = (), vol_bars: Sequence[Bar] = (),
            pricing: str = "quote", vol_now: float | None = None, window: int | None = None,
            asof: date | None = None) -> dict:
     """Hold `legs` for `days` sessions from every past close matching `when`.
@@ -180,7 +187,7 @@ def replay(bars: list[Bar], legs: list[Leg], days: int, when: list[str] = (), vo
     episodes = _independent(matched, days)
     episode_multiples = [results[i] for i in episodes]
 
-    out = {
+    out: dict[str, Any] = {
         "asof": asof.isoformat(),
         "history": f"{bars[0].date} to {bars[-1].date}",
         "hold_sessions": days,
@@ -193,7 +200,7 @@ def replay(bars: list[Bar], legs: list[Leg], days: int, when: list[str] = (), vo
     if episodes:
         years_seen = sorted({bars[i].date.year for i in results})
         thirds = [years_seen[len(years_seen) * k // 3] for k in (1, 2)]
-        periods = {}
+        periods: dict[str, list[float]] = {}
         for i in episodes:
             year = bars[i].date.year
             label = "early" if year < thirds[0] else "middle" if year < thirds[1] else "late"
@@ -206,7 +213,7 @@ def replay(bars: list[Bar], legs: list[Leg], days: int, when: list[str] = (), vo
         ]
 
     if window is not None:
-        by_year = {}
+        by_year: dict[int, list[float]] = {}
         for i in results:
             day = bars[i].date
             for year in (day.year - 1, day.year, day.year + 1):  # the window may straddle New Year

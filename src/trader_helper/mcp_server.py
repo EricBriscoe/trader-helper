@@ -5,7 +5,7 @@
 
 from datetime import date, datetime, time
 from functools import wraps
-from typing import Literal
+from typing import Any, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -35,7 +35,7 @@ def tool(function):
 def option_price(kind: Literal["call", "put"], spot: float, strike: float, days: float, vol_pct: float,
                  rate: float = 0.0, div: float = 0.0) -> dict:
     """Black-Scholes value and greeks. `days` are calendar days to expiry; `vol_pct` is annual, in percent."""
-    args = dict(spot=spot, strike=strike, years=days / 365, vol=vol_pct / 100, kind=kind, rate=rate, div=div)
+    args: dict[str, Any] = dict(spot=spot, strike=strike, years=days / 365, vol=vol_pct / 100, kind=kind, rate=rate, div=div)
     return {"price": blackscholes.price(**args)} | blackscholes.greeks(**args)
 
 
@@ -89,7 +89,8 @@ def replay_position(bars_file: str, spot: float, legs: list[str], days: int, whe
 
     legs: "KIND:STRIKE:PRICE", e.g. ["put:95:1.20"]. days: trading sessions to expiry.
     when: filters such as "ret5<=-2" (5-session return, %), "rv20>=15" (realized vol, %),
-    "dd252>=10" (% below the high), "gap<=-1", "vix>=30", "month==6", "dow==0".
+    "dd252>=10" (% below the high), "gap<=-1", "vix>=30", "month==6", "dow==0",
+    "left==0" (sessions left in the month: 0 on its last).
     Results are payoff divided by premium, so 1.0 breaks even. pricing="vol" reprices each past
     day from the volatility index instead of charging today's premium.
     """
@@ -129,11 +130,19 @@ def option_chain(chain_file: str, kind: Literal["call", "put"], spot: float, exp
 
 @tool
 def replay_exits(bars_file: str, at: str, take: float | None = None, stop: float | None = None,
-                 until: str | None = None) -> dict:
+                 until: str | None = None, underlying_file: str | None = None,
+                 kind: Literal["call", "put"] | None = None, otm: float = 0.0, when: list[str] = []) -> dict:
     """Over saved intraday bars of an option's own price: buy at `at` (HH:MM Eastern), sell at `take` or `stop`
-    times the entry price, or at `until`. Results are sale price divided by entry price."""
-    return exits.exits(bars.load_intraday(bars_file), time.fromisoformat(at), take, stop,
-                       time.fromisoformat(until) if until else None)
+    times the entry price, or at `until`. Results are sale price divided by entry price.
+
+    bars_file holds one contract, or a saved response holding several under their OCC symbols. With
+    underlying_file (intraday bars of the underlying) each session trades one contract: the `kind` expiring
+    that day nearest `otm` percent out of the money, in sessions matching `when` (as in replay_rest_of_session).
+    """
+    contracts, entry = bars.load_intraday_all(bars_file), time.fromisoformat(at)
+    sessions_ = exits.nearest(contracts, bars.load_intraday(underlying_file), entry, kind or "", otm,
+                              when) if underlying_file else exits.every(contracts)
+    return exits.exits(sessions_, entry, take, stop, time.fromisoformat(until) if until else None)
 
 
 @tool

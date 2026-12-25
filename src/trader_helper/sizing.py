@@ -2,6 +2,7 @@
 
 from math import log
 from statistics import mean
+from typing import Any
 
 
 def size(wealth: float, floor: float, cost: float, multiples: list[float]) -> dict:
@@ -14,7 +15,7 @@ def size(wealth: float, floor: float, cost: float, multiples: list[float]) -> di
     surplus = wealth - floor
     if surplus <= 0 or cost <= 0 or not multiples:
         raise ValueError("need wealth above the floor, a positive cost and at least one outcome")
-    table = []
+    table: list[dict[str, Any]] = []
     contracts = 0
     # Premium never exceeds the surplus: the sample's worst outcome is not the worst possible one.
     while contracts * cost <= surplus and all(surplus + contracts * cost * (m - 1) > 0 for m in multiples):
