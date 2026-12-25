@@ -715,9 +715,21 @@ def test_nearest_filters_on_how_the_underlying_has_traded():
     assert list(picked) == ["2027-01-12 XYZ270112P00097000"]
 
 
-def test_nearest_skips_a_session_whose_wanted_strike_is_not_on_file():
-    # At the money is 100.2 on Monday, above every put on file for that day.
-    assert list(exits.nearest(*_listed(), time(15, 30), "put")) == ["2027-01-12 XYZ270112P00099000"]
+def test_nearest_takes_a_strike_just_past_the_end_of_those_on_file():
+    # At the money is 100.2 on Monday. The highest put on file is 100, and no listed strike could be nearer.
+    assert list(exits.nearest(*_listed(), time(15, 30), "put")) == [
+        "2027-01-11 XYZ270111P00100000", "2027-01-12 XYZ270112P00099000"]
+
+
+def test_nearest_skips_a_session_when_a_nearer_strike_may_exist_off_file():
+    # Monday's puts are one apart and 2% out is 98.2, so a 98 put would be nearer than the 99 on file.
+    assert list(exits.nearest(*_listed(), time(15, 30), "put", otm=2)) == ["2027-01-12 XYZ270112P00097000"]
+    # The same inside a gap: with 97, 98 and 100 on file, 99.2 calls for a 99 that is missing.
+    contracts, underlying = _listed()
+    gap = {f"XYZ270111P{strike:05d}000": sessions for strike, sessions in (
+        (97, contracts["XYZ270111P00099000"]), (98, contracts["XYZ270111P00099000"]), (100, contracts["XYZ270111P00100000"]))}
+    with pytest.raises(ValueError, match="no session"):
+        exits.nearest(gap, underlying, time(15, 30), "put", otm=1)
     with pytest.raises(ValueError, match="no session"):
         exits.nearest(*_listed(), time(15, 30), "put", otm=5)
     with pytest.raises(ValueError, match="OCC"):

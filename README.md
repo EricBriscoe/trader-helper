@@ -98,7 +98,7 @@ trader exits --bars options_5m.json --underlying spy_5m.json --kind call --otm 0
   --at 13:00 --when 'range60<=1' --take 2 --until 15:30
 ```
 
-Each session it takes the `--kind` expiring that day whose strike is nearest `--otm` percent out of the money at the entry, in sessions matching `--when` (the same filters as `intraday`). Contracts are told apart by OCC symbol, such as `SPY270115P00095000`. A session is skipped when the wanted strike lies outside the strikes on file for it. This is `intraday` with what the option really cost on each day.
+Each session it takes the `--kind` expiring that day whose strike is nearest `--otm` percent out of the money at the entry, in sessions matching `--when` (the same filters as `intraday`). Contracts are told apart by OCC symbol, such as `SPY270115P00095000`. A session is skipped when the nearest strike on file is more than half the strike spacing from the wanted one, because a nearer contract may exist that the files do not hold. This is `intraday` with what the option really cost on each day.
 
 ### `trader chain`
 

@@ -26,7 +26,8 @@ def nearest(contracts: dict[str, Sessions], underlying: Sessions, at: time, kind
 
     Contracts go by OCC symbol, such as 'SPY270115P00095000'. The underlying is priced at the open of its
     first bar at or after `at`, and `when` filters on how it has traded so far, as in `rest_of_session`.
-    A session is skipped when the wanted strike lies outside the strikes on file for it.
+    A session is skipped when the nearest strike on file is more than half the strike spacing from the
+    wanted one: a nearer contract may then exist that the files do not hold.
     """
     if kind not in ("call", "put"):
         raise ValueError("choosing contracts by strike needs a kind: 'call' or 'put'")
@@ -40,10 +41,14 @@ def nearest(contracts: dict[str, Sessions], underlying: Sessions, at: time, kind
             listed.setdefault(expiry, {})[int(match[3]) / 1000] = symbol
     picked = {}
     for day, spot, _, matched in entries(underlying, at, when):
-        strikes = listed.get(day, {})
+        strikes = sorted(listed.get(day, {}))
+        if not matched or not strikes:
+            continue
         wanted = spot * (1 + (otm if kind == "call" else -otm) / 100)
-        if matched and strikes and min(strikes) <= wanted <= max(strikes):
-            symbol = strikes[min(strikes, key=lambda strike: abs(strike - wanted))]
+        strike = min(strikes, key=lambda strike: abs(strike - wanted))
+        spacing = min((above - below for below, above in zip(strikes, strikes[1:])), default=0.0)
+        if abs(strike - wanted) <= spacing / 2 + 1e-9:
+            symbol = listed[day][strike]
             picked[f"{day} {symbol}"] = contracts[symbol][day]
     if not picked:
         raise ValueError(f"no session has a {kind} expiring that day with a strike {otm:g}% out of the money")
