@@ -184,17 +184,65 @@ claude mcp add trader-helper -- uvx --from 'git+https://github.com/EricBriscoe/t
 
 **As a library.** `from trader_helper import replay, intraday, scenario, exits, chain, probability, sizing, journal, sessions, blackscholes, bars`.
 
+## The built-in agent
+
+An optional agent answers questions with the same tools. It is a small LangGraph graph: a model, the MCP tools, and a check on the answer.
+
+```
+uv tool install 'git+https://github.com/EricBriscoe/trader-helper[agent]'
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+### `trader-agent`
+
+```
+trader-agent 'What is a 100 call worth with the underlying at 100, 30 days out, at 20% volatility?'
+trader-agent --thread research 'And its delta?'
+```
+
+It prints the answer, the tool calls it made, and `ungrounded`: any figure in the answer that no tool returned. `--thread` continues a named conversation kept in `agent.sqlite`.
+
+| Guard | What it does |
+| --- | --- |
+| Grounding check | Every number in the answer must match a tool result, a tool argument or the question, at the precision it is written to. If one does not, the answer goes back to the model, up to twice. What is still unmatched is reported in `ungrounded`. |
+| Tool errors | A failed call comes back to the model as text with the reason, so it can correct the call. |
+| Result limit | A tool result over 20,000 characters is cut before the model sees it. |
+| Step limit | A question that takes more than 25 graph steps stops with an error. |
+| Cut-off replies | A reply the model did not finish is an error, not an answer. |
+
+### `trader-eval`
+
+Runs the agent over a small regression set and exits nonzero if a case fails.
+
+```
+trader-eval --concurrency 4
+```
+
+Each case is a question whose right answer the tools decide. The expected figures are computed by the library on synthetic data, so no model grades another. A case passes when all five checks do.
+
+| Check | Passes when |
+| --- | --- |
+| `tools` | the expected tools were called, in order |
+| `arguments` | each was called with the expected arguments |
+| `answer` | the answer states each expected figure to within 1% |
+| `restraint` | no forbidden tool was called, such as recording a fill for an order that was never placed |
+| `grounded` | the answer states no figure that a tool did not return |
+
+There are 8 cases, one per kind of task, including a two-step chain and a request to place an order. It is a regression check for prompt, model and tool changes, not a benchmark.
+
 ## Limits
 
 - `replay` holds to expiry on daily closes and `intraday` holds to the close. Only `exits` models a take-profit or a stop, and it needs bars of the option itself.
 - `exits` fills at bar prices with no spread or slippage.
 - `--pricing vol` is a model, and `intraday` always charges the quoted premium on past sessions. `exits` with `--underlying` uses each session's own option prices instead.
 - The holiday calendar follows the exchange's rules, plus past unscheduled closures. It cannot know future ones.
+- The agent's grounding check matches numbers, not meaning. It catches an invented figure, not a real one given the wrong label.
 
 This is not financial advice.
 
 ## Development
 
 ```
-uv run --extra mcp pytest
+uv run --extra agent pytest
+uv run --extra agent mypy
 ```

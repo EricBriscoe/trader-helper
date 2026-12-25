@@ -1,6 +1,6 @@
 [project]
 name = "trader-helper"
-version = "0.1.0"
+version = "0.2.0"
 description = "Small, honest tools for trading agents: option math, conditional replay backtests, growth-optimal sizing, a trade journal with a drawdown floor, market sessions and price alerts."
 readme = "README.md"
 license = "MIT"
@@ -9,13 +9,21 @@ dependencies = []
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.4"]
+agent = [
+  "trader-helper[mcp]",
+  "langgraph>=1.3",
+  "langchain-anthropic>=1.9",
+  "langgraph-checkpoint-sqlite>=3.2",
+]
 
 [project.scripts]
 trader = "trader_helper.cli:main"
 trader-mcp = "trader_helper.mcp_server:main"
+trader-agent = "trader_helper.agent:main"
+trader-eval = "trader_helper.evals:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "mypy"]
 
 [build-system]
 requires = ["hatchling"]
@@ -23,3 +31,15 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/trader_helper"]
+
+[tool.mypy]
+files = ["src"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]  # the agent and its evals are checked strictly
+module = ["trader_helper.agent", "trader_helper.evals"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_any_generics = true
+disallow_untyped_calls = true
+warn_return_any = true
